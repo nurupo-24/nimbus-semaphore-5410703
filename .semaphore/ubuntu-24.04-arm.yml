@@ -4,10 +4,10 @@ agent:
   machine:
     type: r1-standard-2
     os_image: ubuntu2404
+execution_time_limit:
+  hours: 6
 blocks:
   - name: Execute Nimbus task
-    execution_time_limit:
-      hours: 6
     task:
       jobs:
         - name: execute
