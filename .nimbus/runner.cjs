@@ -19843,6 +19843,16 @@ var RUNNERS = [
     providers: { github: { runsOn: "ubuntu-slim" } }
   }
 ];
+var GITHUB_PLAN_CONCURRENCY_LIMITS = {
+  free: { total: 20, macos: 5 },
+  pro: { total: 40, macos: 5 },
+  team: { total: 60, macos: 5 },
+  enterprise: { total: 500, macos: 50 }
+};
+var PROVIDER_CONCURRENCY_LIMITS = {
+  github: GITHUB_PLAN_CONCURRENCY_LIMITS.free,
+  semaphore: { total: 20 }
+};
 var MAX_UPLOAD_BYTES = 5 * 1024 ** 3;
 var MAX_ENTRIES = 5e3;
 var CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
