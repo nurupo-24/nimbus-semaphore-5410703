@@ -4,10 +4,10 @@ agent:
   machine:
     type: a2-standard-4
     os_image: macos-xcode26
+execution_time_limit:
+  hours: 6
 blocks:
   - name: Execute Nimbus task
-    execution_time_limit:
-      hours: 6
     task:
       jobs:
         - name: execute
