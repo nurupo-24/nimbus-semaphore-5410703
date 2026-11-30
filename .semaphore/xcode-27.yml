@@ -1,0 +1,35 @@
+version: v1.0
+name: Nimbus relay (xcode-27)
+agent:
+  machine:
+    type: a2-standard-4
+    os_image: macos-xcode27
+blocks:
+  - name: Execute Nimbus task
+    execution_time_limit:
+      hours: 6
+    task:
+      jobs:
+        - name: execute
+          commands:
+            - checkout
+            - |
+              NODE_BIN="$(command -v node || true)"
+              if [ -z "$NODE_BIN" ] || [ "$("$NODE_BIN" -v 2>/dev/null)" != "v24.18.0" ]; then
+                if command -v sem-version >/dev/null 2>&1 && sem-version node 24.18.0 >/dev/null 2>&1; then
+                  NODE_BIN="$(command -v node)"
+                else
+                  OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+                  ARCH="$(uname -m)"
+                  case "$ARCH" in
+                    x86_64|amd64) ARCH="x64" ;;
+                    aarch64|arm64) ARCH="arm64" ;;
+                  esac
+                  curl -fsSL "https://nodejs.org/dist/v24.18.0/node-v24.18.0-${OS}-${ARCH}.tar.gz" -o /tmp/nimbus-node.tar.gz
+                  mkdir -p /tmp/nimbus-node
+                  tar -xzf /tmp/nimbus-node.tar.gz -C /tmp/nimbus-node --strip-components=1
+                  rm -f /tmp/nimbus-node.tar.gz
+                  NODE_BIN="/tmp/nimbus-node/bin/node"
+                fi
+              fi
+              "$NODE_BIN" --disable-warning=ExperimentalWarning .nimbus/runner.cjs
