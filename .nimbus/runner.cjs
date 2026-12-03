@@ -23741,7 +23741,7 @@ async function fetchGitHubOidcToken(requestUrl, requestToken, audience) {
   if (url2.protocol !== "https:" || url2.username || url2.password)
     throw new Error("Invalid GitHub OIDC request URL");
   url2.searchParams.set("audience", audience);
-  const response = await fetch(url2, {
+  const response = await fetch(url2.href, {
     headers: { Authorization: `Bearer ${requestToken}` },
     signal: AbortSignal.timeout(3e4),
     redirect: "error"
@@ -23762,35 +23762,20 @@ async function resolveDispatch() {
     );
     const id = event.inputs.task_id ?? "";
     const api = event.inputs.api_url ?? "";
-    const legacyToken = event.inputs.task_token ?? "";
     if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid dispatch");
     const base = parseApiOrigin(api);
     const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL ?? "";
     const oidcToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN ?? "";
-    if (oidcUrl && oidcToken) {
-      const jwt2 = await fetchGitHubOidcToken(oidcUrl, oidcToken, base.origin);
-      process.stdout.write(`::add-mask::${jwt2}
-`);
-      return {
-        provider: "github",
-        id,
-        api: base.origin,
-        workspace,
-        claimAuth: jwt2,
-        claimBody: { runId: Number(process.env.GITHUB_RUN_ID) }
-      };
-    }
-    if (!TASK_TOKEN_PATTERN.test(legacyToken))
-      throw new Error("Invalid dispatch");
-    process.stdout.write(`::add-mask::${legacyToken}
+    if (!oidcUrl || !oidcToken) throw new Error("GitHub OIDC environment missing");
+    const jwt2 = await fetchGitHubOidcToken(oidcUrl, oidcToken, base.origin);
+    process.stdout.write(`::add-mask::${jwt2}
 `);
     return {
       provider: "github",
       id,
       api: base.origin,
       workspace,
-      claimAuth: legacyToken,
-      initialToken: legacyToken,
+      claimAuth: jwt2,
       claimBody: { runId: Number(process.env.GITHUB_RUN_ID) }
     };
   }
@@ -23817,7 +23802,7 @@ async function main() {
   const dispatch = await resolveDispatch();
   const { id, workspace } = dispatch;
   const base = parseApiOrigin(dispatch.api);
-  let token = dispatch.initialToken ?? "";
+  let token = "";
   const call = async (path, method = "GET", body, authOverride) => {
     const response = await fetch(
       `${base.origin}/internal/tasks/${id}/${path}`,
