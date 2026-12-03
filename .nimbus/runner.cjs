@@ -23730,6 +23730,29 @@ async function checksum(file2) {
   return hash2.digest("base64");
 }
 var TASK_TOKEN_PATTERN = /^(?:t-[a-z0-9][a-z0-9-]{2,31}\.)?[0-9a-f]{64}$/;
+function parseApiOrigin(api) {
+  const base = new URL(api);
+  if (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/")
+    throw new Error("Invalid API origin");
+  return base;
+}
+async function fetchGitHubOidcToken(requestUrl, requestToken, audience) {
+  const url2 = new URL(requestUrl);
+  if (url2.protocol !== "https:" || url2.username || url2.password)
+    throw new Error("Invalid GitHub OIDC request URL");
+  url2.searchParams.set("audience", audience);
+  const response = await fetch(url2, {
+    headers: { Authorization: `Bearer ${requestToken}` },
+    signal: AbortSignal.timeout(3e4),
+    redirect: "error"
+  });
+  if (!response.ok)
+    throw new Error(`GitHub OIDC token request failed (HTTP ${response.status})`);
+  const data = await response.json();
+  if (typeof data.value !== "string" || !data.value)
+    throw new Error("GitHub OIDC token missing");
+  return data.value;
+}
 async function resolveDispatch() {
   if (process.env.GITHUB_EVENT_PATH) {
     const workspace = process.env.GITHUB_WORKSPACE;
@@ -23737,18 +23760,37 @@ async function resolveDispatch() {
     const event = JSON.parse(
       await (0, import_promises9.readFile)(process.env.GITHUB_EVENT_PATH, "utf8")
     );
-    const { task_id: id, task_token: token, api_url: api } = event.inputs;
-    if (!/^[0-9a-f-]{36}$/.test(id) || !TASK_TOKEN_PATTERN.test(token))
+    const id = event.inputs.task_id ?? "";
+    const api = event.inputs.api_url ?? "";
+    const legacyToken = event.inputs.task_token ?? "";
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid dispatch");
+    const base = parseApiOrigin(api);
+    const oidcUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL ?? "";
+    const oidcToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN ?? "";
+    if (oidcUrl && oidcToken) {
+      const jwt2 = await fetchGitHubOidcToken(oidcUrl, oidcToken, base.origin);
+      process.stdout.write(`::add-mask::${jwt2}
+`);
+      return {
+        provider: "github",
+        id,
+        api: base.origin,
+        workspace,
+        claimAuth: jwt2,
+        claimBody: { runId: Number(process.env.GITHUB_RUN_ID) }
+      };
+    }
+    if (!TASK_TOKEN_PATTERN.test(legacyToken))
       throw new Error("Invalid dispatch");
-    process.stdout.write(`::add-mask::${token}
+    process.stdout.write(`::add-mask::${legacyToken}
 `);
     return {
       provider: "github",
       id,
-      api,
+      api: base.origin,
       workspace,
-      claimAuth: token,
-      initialToken: token,
+      claimAuth: legacyToken,
+      initialToken: legacyToken,
       claimBody: { runId: Number(process.env.GITHUB_RUN_ID) }
     };
   }
@@ -23774,9 +23816,7 @@ async function resolveDispatch() {
 async function main() {
   const dispatch = await resolveDispatch();
   const { id, workspace } = dispatch;
-  const base = new URL(dispatch.api);
-  if (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/")
-    throw new Error("Invalid API origin");
+  const base = parseApiOrigin(dispatch.api);
   let token = dispatch.initialToken ?? "";
   const call = async (path, method = "GET", body, authOverride) => {
     const response = await fetch(
@@ -23809,6 +23849,9 @@ async function main() {
     if (!payload.taskToken || !TASK_TOKEN_PATTERN.test(payload.taskToken))
       throw new Error("Missing task token from claim");
     token = payload.taskToken;
+    if (dispatch.provider === "github")
+      process.stdout.write(`::add-mask::${token}
+`);
   }
   const root = (0, import_node_path14.join)(workspace, ".nimbus-task");
   await (0, import_promises9.mkdir)(root, { mode: 448 });
@@ -23935,12 +23978,24 @@ Nimbus: Artifact collection or upload failed: ${error62 instanceof Error ? error
     await (0, import_promises9.rm)(root, { recursive: true, force: true });
   }
 }
-main().catch(() => {
+var fatalReported = false;
+var reportFatal = () => {
+  if (fatalReported) return;
+  fatalReported = true;
   process.stderr.write(
     "Nimbus execution failed; inspect the private task status.\n"
   );
   process.exitCode = 1;
+};
+process.on("uncaughtException", () => {
+  reportFatal();
+  process.exit(1);
 });
+process.on("unhandledRejection", () => {
+  reportFatal();
+  process.exit(1);
+});
+main().catch(reportFatal);
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   main
